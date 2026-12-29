@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>六线谱动画 v3</title>
+<title>六线谱动画 v4</title>
 <meta name="claude:search" content="输入吉他六线谱和速度，生成滚动谱面与指板高亮动画的网页。可以试听、全屏播放后录屏，叠加到弹奏视频上。暖棕金色配色。guitar tab animation player。">
 <style>
 :root{--bg:#2a1c16;--panel:#38271f;--line:#a58b7a;--ink:#f6ece2;--gold:#f0b350;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -30,7 +30,7 @@ body.full canvas{position:fixed;left:0;right:0;top:25vh}
 <label><input type="checkbox" id="snd" checked> 试听声音</label>
 </div>
 <div class="row"><input id="name" placeholder="曲名" aria-label="曲名"><button id="save">保存曲目</button></div>
-<div class="row"><select id="list" aria-label="已保存曲目"></select><button id="del">删除</button><button id="exp">导出 JSON</button><label>导入 JSON <input type="file" id="imp" accept=".json,application/json"></label></div>
+<div class="row"><select id="list" aria-label="已保存曲目"></select><button id="del">删除</button><button id="exp">导出 JSON</button><label>导入 JSON <input type="file" id="imp" accept=".json,application/json"></label><label>导入 PDF <input type="file" id="pdf" accept=".pdf,application/pdf"></label></div>
 <p id="lib" role="status"></p><textarea id="out" hidden readonly aria-label="导出内容"></textarea>
 <textarea id="tab" aria-label="谱子" spellcheck="false"></textarea>
 <p id="msg" role="status"></p>
@@ -115,6 +115,53 @@ $('imp').onchange=async e=>{const f=e.target.files[0];if(!f)return;
  try{const a=JSON.parse(await f.text()).songs.filter(x=>x&&typeof x.name==='string'&&typeof x.tab==='string');
   a.forEach(x=>put({name:x.name,tab:x.tab,bpm:+x.bpm||70,div:['1','2','4'].includes(String(x.div))?String(x.div):'2'}));say('导入 '+a.length+' 首（同名覆盖）');keep();list()}
  catch(err){say('导入失败：不是本网页导出的 JSON')}e.target.value=''};
+// gray: 页面灰度值；digits: [{x,y,v}]，y 为数字中心
+function analyze(gray,W,H,digits){
+ const rows=[];
+ for(let y=0;y<H;y++){let n=0;for(let x=0;x<W;x++)if(gray[y*W+x]<215)n++;
+  if(n>W*.5){const l=rows[rows.length-1];if(l&&y-l[1]<=1)l[1]=y;else rows.push([y,y])}}
+ const ys=rows.map(r=>(r[0]+r[1])/2),out=[];
+ for(let i=0;i+5<ys.length;i++){const g=(ys[i+5]-ys[i])/5;
+  if(![1,2,3,4,5].every(k=>Math.abs(ys[i+k]-ys[i+k-1]-g)<g*.2))continue;
+  const top=ys[i],bot=ys[i+5],bars=[];
+  for(let x=0;x<W;x++){let n=0;for(let y=Math.round(top);y<=bot;y++)if(gray[y*W+x]<215)n++;
+   if(n>(bot-top)*.97&&(!bars.length||x-bars[bars.length-1]>g))bars.push(x)}
+  const notes=digits.map(d=>({x:d.x,v:d.v,s:Math.round((d.y-top)/g)+1,e:Math.abs((d.y-top)/g-Math.round((d.y-top)/g))}))
+   .filter(d=>d.s>=1&&d.s<=6&&d.e<.35&&d.v<=24).sort((a,b)=>a.x-b.x);
+  const edges=[0,...bars,W];
+  for(let b=0;b+1<edges.length;b++){
+   const cols=[];for(const n of notes.filter(n=>n.x>edges[b]&&n.x<=edges[b+1])){const c=cols[cols.length-1];
+    if(c&&n.x-c.x<g*.8)c.n.push(n);else cols.push({x:n.x,n:[n]})}
+   if(!cols.length)continue;
+   const x0=cols[0].x,left=b?edges[b]:x0-g*2,end=edges[b+1]-(x0-left)*.5,steps=Array(16).fill('.');
+   let prev=-1;
+   cols.forEach((c,k)=>{let p=Math.round((c.x-x0)/(end-x0)*16);p=Math.max(prev+1,Math.min(p,16-cols.length+k));
+    if(p>=0&&p<16){steps[p]=c.n.sort((a,b)=>b.s-a.s).map(n=>''+n.s+n.v).join('+');prev=p}});
+   out.push(steps.join(' '));
+  }
+  i+=5;
+ }
+ return out;
+}
+
+const CDN='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+const script=u=>new Promise((ok,no)=>{const e=document.createElement('script');e.src=u;e.onload=ok;e.onerror=()=>{e.remove();no(new Error('无法加载 PDF 组件，请检查网络'))};document.head.append(e)});
+function digitsOf(items,vp){const d=[];for(const t of items){const n=t.str.length;if(!n)continue;
+ for(const m of t.str.matchAll(/\d+/g)){const h=t.height||Math.abs(t.transform[3]);
+  const[x,y]=vp.convertToViewportPoint(t.transform[4]+t.width*(m.index+m[0].length/2)/n,t.transform[5]+h*.33);d.push({x,y,v:+m[0]})}}return d}
+$('pdf').onchange=async e=>{const f=e.target.files[0];if(!f)return;stop();say('正在读取…');
+ try{if(!window.pdfjsLib){await script(CDN+'pdf.worker.min.js');await script(CDN+'pdf.min.js')}
+  const doc=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise,all=[];
+  for(let i=1;i<=doc.numPages;i++){const page=await doc.getPage(i),vp=page.getViewport({scale:3}),c=document.createElement('canvas');
+   c.width=vp.width;c.height=vp.height;const x=c.getContext('2d',{willReadFrequently:true});x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
+   await page.render({canvasContext:x,viewport:vp}).promise;
+   const p=x.getImageData(0,0,c.width,c.height).data,gray=new Uint8Array(c.width*c.height);
+   for(let k=0;k<gray.length;k++)gray[k]=(p[4*k]+p[4*k+1]+p[4*k+2])/3;
+   all.push(...analyze(gray,c.width,c.height,digitsOf((await page.getTextContent()).items,vp)))}
+  if(!all.length)say('没认出谱子。图片或扫描版 PDF 不支持，原内容未改动。');
+  else{pos=0;$('tab').value=all.join('\n\n');$('div').value='4';$('name').value=f.name.replace(/\.pdf$/i,'');parse();draw();
+   say('认出 '+all.length+' 小节。节奏是按间距估的，请试听核对，再填速度。')}
+ }catch(err){say('导入失败：'+err.message)}e.target.value=''};
 list();
 load();parse();draw();requestAnimationFrame(tick);
 </script></body></html>
