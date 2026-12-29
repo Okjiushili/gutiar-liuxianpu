@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>六线谱动画 v2</title>
+<title>六线谱动画 v3</title>
 <meta name="claude:search" content="输入吉他六线谱和速度，生成滚动谱面与指板高亮动画的网页。可以试听、全屏播放后录屏，叠加到弹奏视频上。暖棕金色配色。guitar tab animation player。">
 <style>
 :root{--bg:#2a1c16;--panel:#38271f;--line:#a58b7a;--ink:#f6ece2;--gold:#f0b350;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -94,7 +94,8 @@ cv.onpointerdown=()=>{held=false;hold=setTimeout(()=>{held=true;stop();pos=0;doc
 cv.onpointerup=()=>{clearTimeout(hold);if(!held)$('play').click()};
 cv.onpointercancel=()=>clearTimeout(hold);
 cv.oncontextmenu=e=>e.preventDefault();
-for(const id of['tab','bpm','div'])$(id).oninput=()=>{stop();pos=0;parse();draw()};
+$('tab').oninput=()=>{stop();pos=0;parse();draw()};
+for(const id of['bpm','div'])$(id).oninput=()=>{parse();if(playing&&performance.now()>=t0)t0=performance.now()-pos*dur()*1000;draw()};
 addEventListener('resize',draw);
 cv.style.height='390px';cv.style.webkitUserSelect='none';
 let songs=[];try{songs=JSON.parse(localStorage.getItem('songs'))||[]}catch(e){}
