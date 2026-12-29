@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>六线谱动画 v2</title>
+<meta name="claude:search" content="输入吉他六线谱和速度，生成滚动谱面与指板高亮动画的网页。可以试听、全屏播放后录屏，叠加到弹奏视频上。暖棕金色配色。guitar tab animation player。">
+<style>
+:root{--bg:#2a1c16;--panel:#38271f;--line:#a58b7a;--ink:#f6ece2;--gold:#f0b350;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"PingFang SC",sans-serif}
+main{max-width:640px;margin:auto;padding:12px}
+canvas{display:block;width:100%;touch-action:manipulation}
+textarea,input,select,button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid #6b5245;border-radius:8px;padding:8px}
+textarea{width:100%;height:130px;font-family:ui-monospace,Menlo,monospace}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;align-items:center}
+input[type=number]{width:80px}
+button{cursor:pointer}
+.go{background:var(--gold);color:#2a1c16;border-color:var(--gold);font-weight:700}
+p{font-size:14px;color:#cdb9aa;margin:6px 0}
+body.full main{max-width:none;padding:0}
+body.full .edit{display:none}
+body.full canvas{position:fixed;left:0;right:0;top:25vh}
+</style></head><body><main>
+<canvas id="c" aria-label="指板和滚动六线谱"></canvas>
+<div class="edit">
+<div class="row">
+<button class="go" id="play">播放</button>
+<button id="full">录屏模式</button>
+<label>速度 <input id="bpm" type="number" min="30" max="240" value="70"> 拍/分</label>
+<label>每个音 <select id="div"><option value="1">一拍</option><option value="2" selected>半拍</option><option value="4">¼拍</option></select></label>
+<label><input type="checkbox" id="snd" checked> 试听声音</label>
+</div>
+<div class="row"><input id="name" placeholder="曲名" aria-label="曲名"><button id="save">保存曲目</button></div>
+<div class="row"><select id="list" aria-label="已保存曲目"></select><button id="del">删除</button><button id="exp">导出 JSON</button><label>导入 JSON <input type="file" id="imp" accept=".json,application/json"></label></div>
+<p id="lib" role="status"></p><textarea id="out" hidden readonly aria-label="导出内容"></textarea>
+<textarea id="tab" aria-label="谱子" spellcheck="false"></textarea>
+<p id="msg" role="status"></p>
+<p><b>写法：</b>“53”或“5/3”是 5 弦 3 品（1 弦最细）。“.”或“-”表示延续一格；行首可直接写和弦名；空行分小节。音之间空格；同时弹用 +，如 6/0+1/3；“-”表示延续一格；“|”是小节线；[C] 是和弦名。</p>
+<p>录屏模式：先开手机录屏，点一下画面开始（有 3 拍倒数）。播放中点画面停止，再点重新开始；长按退出。</p>
+</div></main>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d');
+const SAMPLE='[C] 5/3 3/0 4/2 2/1 2/3 1/0 - - |\n[Em] 6/0+1/3 4/2 3/0 4/0 3/2 - - - |';
+let steps=[],bars=[],chords=[],playing=false,t0=0,pos=0,last=-1,ac;
+function load(){try{const s=JSON.parse(localStorage.getItem('tab'));if(s){$('tab').value=s.tab;$('bpm').value=+s.bpm||70;$('div').value=['1','2','4'].includes(String(s.div))?s.div:'2';return}}catch(e){}$('tab').value=SAMPLE}
+function parse(){steps=[];bars=[];chords=[];const bad=[];
+ let prev='';
+ for(const t of $('tab').value.trim().replace(/\n\s*\n/g,' | ').match(/\[[^\]]*\]|\||[^\s|\[\]]+/g)||[]){
+  if(t==='|')bars.push(steps.length);
+  else if(t[0]==='[')chords.push([steps.length,prev=t.slice(1,-1)]);
+  else if(/^[A-G]/.test(t)){if(t!==prev)chords.push([steps.length,prev=t])}
+  else if(t==='-'||t==='.')steps.push([]);
+  else{const n=t.split('+').map(x=>x.match(/^([1-6])\/?(\d{1,2})$/));
+   if(n.every(m=>m&&+m[2]<=20))steps.push(n.map(m=>[+m[1],+m[2]]));else bad.push(t)}}
+ $('msg').textContent=bad.length?'看不懂（已跳过）：'+bad.join(' '):'';
+ try{localStorage.setItem('tab',JSON.stringify({tab:$('tab').value,bpm:$('bpm').value,div:$('div').value}))}catch(e){}}
+const dur=()=>60/Math.min(240,Math.max(30,+$('bpm').value||70))/+$('div').value;
+function pluck(s,f){const hz=[329.63,246.94,196,146.83,110,82.41][s-1]*2**(f/12),o=ac.createOscillator(),v=ac.createGain(),n=ac.currentTime;
+ o.type='triangle';o.frequency.value=hz;v.gain.setValueAtTime(.25,n);v.gain.exponentialRampToValueAtTime(.001,n+1.4);o.connect(v).connect(ac.destination);o.start();o.stop(n+1.5)}
+function dot(x,y,n,on){g.fillStyle=on?'#f0b350':'#38271f';g.beginPath();g.arc(x,y,13,0,7);g.fill();g.fillStyle=on?'#2a1c16':'#f6ece2';g.fillText(n,x,y+1)}
+function line(a,b,c,d,col,w=1){g.strokeStyle=col;g.lineWidth=w;g.beginPath();g.moveTo(a,b);g.lineTo(c,d);g.stroke()}
+function draw(){const W=cv.clientWidth,H=390,r=devicePixelRatio||1;
+ if(cv.width!==Math.round(W*r)){cv.width=Math.round(W*r);cv.height=H*r}
+ g.setTransform(r,0,0,r,0,0);g.fillStyle='#2a1c16';g.fillRect(0,0,W,H);
+ g.textAlign='center';g.textBaseline='middle';g.font='bold 16px system-ui';
+ const i=Math.floor(pos),cur=steps[i]||[];
+ // 指板
+ const max=Math.max(5,...steps.flat().map(n=>n[1])),x0=44,fw=(W-x0-8)/max,fy=s=>20+(s-1)*24;
+ g.fillStyle='#4a3025';g.fillRect(x0,8,W-x0-8,144);
+ for(let f=0;f<=max;f++){line(x0+f*fw,8,x0+f*fw,152,f?'#8d7465':'#f6ece2',f?1:5);if(f){g.fillStyle='#cdb9aa';g.fillText(f,x0+(f-.5)*fw,166)}}
+ for(let s=1;s<=6;s++)line(x0,fy(s),W-8,fy(s),'#d8c3b3',.6+s*.3);
+ for(const[s,f]of cur)dot(f?x0+(f-.5)*fw:22,fy(s),f,true);
+ // 滚动谱
+ const head=W*.28,gap=42,ty=s=>225+(s-1)*28,X=k=>head+(k-pos)*gap;
+ for(let s=1;s<=6;s++)line(0,ty(s),W,ty(s),'#a58b7a');
+ for(const b of bars)line(X(b)-gap/2,ty(1),X(b)-gap/2,ty(6),'#f6ece2',2);
+ g.fillStyle='#f0b350';for(const[k,n]of chords)g.fillText(n,X(k),200);
+ line(head,188,head,378,'#f0b350',2);
+ steps.forEach((st,k)=>{const x=X(k);if(x>-20&&x<W+20)for(const[s,f]of st)dot(x,ty(s),f,k===i)});
+}
+function tick(now){if(playing){const e=(now-t0)/1000;
+  if(e<0){draw();g.font='bold 64px system-ui';g.fillStyle='#f0b350';g.fillText(Math.ceil(-e/(dur()*+$('div').value)),cv.clientWidth/2,95)}
+  else{pos=e/dur();const i=Math.floor(pos);
+   if(i>=steps.length){stop();pos=0}else if(i!==last){last=i;if($('snd').checked&&ac)steps[i].forEach(n=>pluck(...n))}
+   draw()}}
+ requestAnimationFrame(tick)}
+function start(){parse();if(!steps.length){$('msg').textContent='先输入至少一个音，例如 5/3';return}
+ try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
+ pos=0;last=-1;playing=true;t0=performance.now()+3000*dur()*+$('div').value;$('play').textContent='停止'}
+function stop(){playing=false;$('play').textContent='播放'}
+$('play').onclick=()=>{if(playing){stop();pos=0;draw()}else start()};
+$('full').onclick=()=>{stop();pos=0;parse();document.body.classList.add('full');draw()};
+let hold,held=false;
+cv.onpointerdown=()=>{held=false;hold=setTimeout(()=>{held=true;stop();pos=0;document.body.classList.remove('full');draw()},800)};
+cv.onpointerup=()=>{clearTimeout(hold);if(!held)$('play').click()};
+cv.onpointercancel=()=>clearTimeout(hold);
+cv.oncontextmenu=e=>e.preventDefault();
+for(const id of['tab','bpm','div'])$(id).oninput=()=>{stop();pos=0;parse();draw()};
+addEventListener('resize',draw);
+cv.style.height='390px';cv.style.webkitUserSelect='none';
+let songs=[];try{songs=JSON.parse(localStorage.getItem('songs'))||[]}catch(e){}
+const say=t=>$('lib').textContent=t;
+function keep(){try{localStorage.setItem('songs',JSON.stringify(songs))}catch(e){say('无法存到本机，请导出 JSON 备份')}}
+function list(sel=''){$('list').replaceChildren(new Option('选择曲目（共 '+songs.length+' 首）',''),...songs.map(x=>new Option(x.name,x.name)));$('list').value=sel}
+function put(x){const k=songs.findIndex(y=>y.name===x.name);if(k<0)songs.push(x);else songs[k]=x}
+$('save').onclick=()=>{const name=$('name').value.trim();if(!name)return say('先填曲名');put({name,tab:$('tab').value,bpm:+$('bpm').value,div:$('div').value});say('已保存：'+name);keep();list(name)};
+$('list').onchange=()=>{const x=songs.find(y=>y.name===$('list').value);if(!x)return;stop();pos=0;$('name').value=x.name;$('tab').value=x.tab;$('bpm').value=x.bpm;$('div').value=x.div;parse();draw()};
+let sure='';
+$('del').onclick=()=>{const n=$('list').value;if(!n)return say('先选一首');if(sure!==n){sure=n;return say('再点一次删除：'+n)}songs=songs.filter(x=>x.name!==n);sure='';say('已删除：'+n);keep();list()};
+$('exp').onclick=async()=>{if(!songs.length)return say('还没有保存的曲目');const data=JSON.stringify({songs},null,2);
+ try{const d=await window.claude?.use('downloads');if(d){await d.save({filename:'guitar-songs.json',data});return say('已导出')}}catch(e){}
+ if(!window.claude){const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));l.download='guitar-songs.json';document.body.append(l);l.click();l.remove();return say('已导出')}
+ $('out').hidden=false;$('out').value=data;$('out').select();say('没能下载文件，请复制下面的内容，存成 .json 文件')};
+$('imp').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+ try{const a=JSON.parse(await f.text()).songs.filter(x=>x&&typeof x.name==='string'&&typeof x.tab==='string');
+  a.forEach(x=>put({name:x.name,tab:x.tab,bpm:+x.bpm||70,div:['1','2','4'].includes(String(x.div))?String(x.div):'2'}));say('导入 '+a.length+' 首（同名覆盖）');keep();list()}
+ catch(err){say('导入失败：不是本网页导出的 JSON')}e.target.value=''};
+list();
+load();parse();draw();requestAnimationFrame(tick);
+</script></body></html>
